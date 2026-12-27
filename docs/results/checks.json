@@ -1,0 +1,207 @@
+{
+  "protocol": {
+    "model_sha256": "0945de73170af308117b33b5c8e4cce136b0714b08292e2c95cb72447651dc46",
+    "val_sha256": "b8c8d733e47f8126271077a11a1453dea9b7d34606044fd6f05c3e07b7094fd6",
+    "bytes_sha256": "018da813675995ba30474f6c2161c44ca035d533660d13c1420def62abbbbde5",
+    "seed": 2028,
+    "pairs": 24,
+    "gap": 2048,
+    "span": 128,
+    "cue": 16,
+    "chunk": 64,
+    "dtype": "CPU float32",
+    "torch": "2.11.0+cu128",
+    "numpy": "2.5.4",
+    "C": {
+      "eps_loc": 0.05,
+      "eps_k": 0.35,
+      "eps_v": 2.0
+    },
+    "B": {
+      "eps_loc": 0.05,
+      "eps_k": 0.25,
+      "eps_v": 1.0
+    }
+  },
+  "bootstrap": {
+    "draws": 20000,
+    "seed": 1616,
+    "percentiles": [
+      2.5,
+      97.5
+    ]
+  },
+  "4k": {
+    "full": {
+      "bits": 5906.073328993125,
+      "nbytes": 4817,
+      "bpb": 1.2260895430751764,
+      "correct": 340,
+      "tokens": 1024,
+      "method": "full",
+      "seq_len": 4095.0,
+      "avg_total_slots": 4095.0,
+      "retention_ratio": 1.0
+    },
+    "migrate": {
+      "bits": 5906.087417811884,
+      "nbytes": 4817,
+      "bpb": 1.2260924678870426,
+      "correct": 340,
+      "tokens": 1024,
+      "seq_len": 4095.0,
+      "avg_loc_slots": 346.75,
+      "avg_sem_slots": 3748.25,
+      "avg_total_slots": 4095.0,
+      "retention_ratio": 1.0,
+      "avg_migrated": 3748.25,
+      "avg_absorbed": 0.0,
+      "logical_ratio": 0.7729429915476427
+    },
+    "C": {
+      "bits": 5906.965503441019,
+      "nbytes": 4817,
+      "bpb": 1.226274756786593,
+      "correct": 340,
+      "tokens": 1024,
+      "seq_len": 4095.0,
+      "avg_loc_slots": 346.75,
+      "avg_sem_slots": 2600.9375,
+      "avg_total_slots": 2947.6875,
+      "retention_ratio": 0.7198260073260073,
+      "avg_migrated": 3748.25,
+      "avg_absorbed": 1147.3125,
+      "logical_ratio": 0.5622695241881288
+    },
+    "single": {
+      "bits": 5907.332517169682,
+      "nbytes": 4817,
+      "bpb": 1.2263509481357033,
+      "correct": 340,
+      "tokens": 1024,
+      "seq_len": 4095.0,
+      "avg_loc_slots": 346.75,
+      "avg_sem_slots": 2713.21875,
+      "avg_total_slots": 3059.96875,
+      "retention_ratio": 0.747245115995116,
+      "avg_migrated": 3748.25,
+      "avg_absorbed": 1035.03125,
+      "logical_ratio": 0.5828869934974586
+    }
+  },
+  "cpu_audit": {
+    "C": {
+      "seq_len": 4095,
+      "absorption_batches": 1101,
+      "total_migrated": 119944,
+      "total_absorbed": 36713,
+      "fp64_violations": 0,
+      "max_energy_delta": 1.4210854715202004e-14,
+      "eps_loc": 0.05,
+      "eps_k": 0.35,
+      "eps_v": 2.0,
+      "retention": 0.7198336385836386
+    },
+    "B": {
+      "seq_len": 4095,
+      "absorption_batches": 981,
+      "total_migrated": 119944,
+      "total_absorbed": 31417,
+      "fp64_violations": 0,
+      "max_energy_delta": 1.4210854715202004e-14,
+      "eps_loc": 0.05,
+      "eps_k": 0.25,
+      "eps_v": 1.0,
+      "retention": 0.760248778998779
+    }
+  },
+  "cuda": {
+    "device": "NVIDIA GeForce RTX 5070 Ti Laptop GPU",
+    "table2": {
+      "control_bpb": 1.2939805170753735,
+      "repeat_bpb": 1.072056929521695,
+      "cf_copy_gain": 0.22192358755367847,
+      "cf_gain_mean": 0.23858640682432367,
+      "cf_gain_std": 0.19075234650517733,
+      "cf_win_rate": 1.0,
+      "repeat_acc": 0.40401785714285715,
+      "control_acc": 0.3195684523809524,
+      "cf_acc_gain": 0.08444940476190477
+    },
+    "content_sha256": "c8428948235e6830768f9819b1ed53ff1c22415fb7187a6394f6f2a3e1151557",
+    "content_conflict": {
+      "64": {
+        "fresh_bpb": 0.40664294105296167,
+        "stale_bpb": 0.799803263149962,
+        "recency_margin_bpb": 0.3931603220970003,
+        "fresh_win_rate": 0.984375,
+        "fresh_acc": 0.765625,
+        "n_trials": 64
+      },
+      "128": {
+        "fresh_bpb": 0.4276080421101281,
+        "stale_bpb": 0.8102916242534978,
+        "recency_margin_bpb": 0.38268358214336967,
+        "fresh_win_rate": 0.984375,
+        "fresh_acc": 0.7503255208333334,
+        "n_trials": 64
+      },
+      "256": {
+        "fresh_bpb": 0.5192772782590369,
+        "stale_bpb": 0.8970819421089149,
+        "recency_margin_bpb": 0.377804663849878,
+        "fresh_win_rate": 0.984375,
+        "fresh_acc": 0.69921875,
+        "n_trials": 64
+      },
+      "512": {
+        "fresh_bpb": 0.8227689511275164,
+        "stale_bpb": 1.1772293830823264,
+        "recency_margin_bpb": 0.35446043195481003,
+        "fresh_win_rate": 0.921875,
+        "fresh_acc": 0.5247395833333334,
+        "n_trials": 64
+      }
+    },
+    "static_check": {
+      "512": {
+        "fresh_bpb": 0.8920716531314776,
+        "stale_bpb": 1.0501648009811722,
+        "recency_margin_bpb": 0.15809314784969453,
+        "fresh_win_rate": 0.859375,
+        "fresh_acc": 0.4876302083333333,
+        "n_trials": 64
+      }
+    },
+    "fp64_from_cuda_C": {
+      "seq_len": 4095,
+      "absorption_batches": 1102,
+      "total_migrated": 119944,
+      "total_absorbed": 36727,
+      "fp64_violations": 0,
+      "max_energy_delta": 1.4210854715202004e-14
+    },
+    "fp64_from_cuda_B": {
+      "seq_len": 4095,
+      "absorption_batches": 982,
+      "total_migrated": 119944,
+      "total_absorbed": 31442,
+      "fp64_violations": 0,
+      "max_energy_delta": 1.1368683772161603e-13
+    }
+  },
+  "effective_residual": {
+    "eps_k": 0.35,
+    "threshold": 0.0001,
+    "absorbed": 36714,
+    "batches": 1102,
+    "fitted_fp32_max": 0.34999218583106995,
+    "fitted_fp64_max": 0.34999324375889923,
+    "effective_fp64_max": 0.34999324375889923,
+    "fitted_over_gate_fp64": 0,
+    "effective_over_gate_fp64": 0,
+    "rows_with_dropped_coeff": 7106,
+    "max_removed_coefficient_sum": 0.00039829140587244183,
+    "max_residual_increase": 5.207915052520039e-05
+  }
+}

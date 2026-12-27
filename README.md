@@ -1,0 +1,101 @@
+# QNM-RoPE
+
+**Quasi-Normal Mode Rotary Positional Encoding**
+
+[Results and measurements](docs/results/README.md) · [Reproduction guide](docs/reproduction.md) · [Experiment logs](docs/experiment_logs/README.md) · [PyTorch implementation](qnm_rope/model.py)
+
+How long does a Transformer need to keep the position of a key? QNM-RoPE learns a decay rate for the rotary part of each attention head. The content part stays active at every distance. Once a key's rotary contribution falls below a computable bound, the cache can discard those coordinates permanently.
+
+The repository includes a PyTorch reference, FlashQNM Triton kernels, a two-zone KV cache, and experiments comparing ten positional configurations.
+
+## Results at a glance
+
+The 15.2M-parameter models trained on 131M ClimbMix tokens at context length 1,024 with seed 42. **QNM-RoPE** denotes the static model with one learned rate per head. QNM-D predicts a rate for each token.
+
+| Model | 1K validation BPB ↓ | 32K perplexity ↓ | Retrieval gain at 2K ↑ | At 4K ↑ | At 6K ↑ |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| RoPE | 1.2031 | 175.91 | 0.011 | 0.011 | 0.003 |
+| FoX | 1.1937 | 43.84 | 0.000 | 0.000 | 0.000 |
+| QNM-D | 1.1987 | 70.39 | 0.053 | 0.039 | 0.028 |
+| **QNM-RoPE** | **1.2013** | **73.82** | **0.222** | **0.117** | **0.067** |
+
+Retrieval gain measures how much an earlier copy reduces prediction loss in bits per byte (BPB). Each gap uses 24 pairs with identical target positions. FoX has the lowest perplexity here. QNM-RoPE has the largest retrieval gain at all three gaps.
+
+**Cache compression.** At gap 2,048 the two-zone cache retained **78.3% of slots** and **62.6% of logical payload**, with 0.2246 BPB gain versus 0.2219 for the full cache. On eight 8K texts the same thresholds retained 66.9% of slots, with a mean tail-loss change of +0.00017 BPB. These are logical storage counts. The prototype preallocates its buffers.
+
+[Compare all models, cache policies and paired intervals →](docs/results/README.md)
+
+## Recompute the numbers
+
+From a checkout, run the following commands with Python 3.10+ and NumPy. This reads the included measurements and needs no model weights, corpus or GPU.
+
+```bash
+git clone https://github.com/ThriEy/QNM-RoPE.git
+cd QNM-RoPE
+python -m pip install "numpy>=1.24"
+python -m experiments.summarize_v16_cache --replay docs/results
+```
+
+The output includes the matched gains, 95% paired bootstrap intervals, 8K tail-loss changes and layer interventions. To run inference or train a model, see the [required inputs and commands](docs/reproduction.md).
+
+## Try the model
+
+Install the package from the repository root. The PyTorch path runs on CPU. On supported CUDA systems, the optional `triton` extra enables FlashQNM.
+
+```bash
+python -m pip install -e ".[dev]"
+python -m pytest -q
+```
+
+This small CPU example uses random weights to exercise both forward paths.
+
+```python
+import torch
+from qnm_rope import QNMTransformerConfig, QNMTransformerLM
+
+torch.manual_seed(42)
+cfg = QNMTransformerConfig(
+    vocab_size=256, d_model=128, n_layers=2, n_heads=4,
+    d_k=32, d_v=32, d_sem=16, d_loc=16,
+    gamma_mode="static", use_triton=False,
+)
+model = QNMTransformerLM(cfg).eval()
+tokens = torch.randint(cfg.vocab_size, (1, 256))
+with torch.inference_mode():
+    dense = model(tokens)
+    cached, stats = model.forward_with_absorption_stats(
+        tokens, eps_loc=0.05, eps_k=0.35, eps_v=2.0,
+    )
+
+print(dense.shape, cached.shape)  # both [1, 256, 256]
+print("Migrations per head", stats["avg_migrated"])
+```
+
+Set `gamma_mode="static"` explicitly. The base configuration defaults to `"dynamic"` for compatibility with earlier experiments. The [full demo](examples/demo.py) includes a toy training loop, throughput measurements, generation and a value-energy check.
+
+## How it works
+
+Each head normalizes its content and rotary query/key coordinates separately. For a query at position $t$ and key at $j \le t$, the two scores share one softmax.
+
+$$
+s_{tj} = \frac{\langle q_t^s,k_j^s\rangle + e^{-\gamma_h(t-j)}\langle R_t q_t^r,R_j k_j^r\rangle}{\sqrt{d_k}}.
+$$
+
+1. **Damp the rotary score.** The static model learns 32 scalars across eight layers and four heads. Each rate is a head-specific floor plus a softplus term. See [attention](qnm_rope/model.py) and [kernels](qnm_rope/kernels.py).
+2. **Remove rotary coordinates.** The discounted rotary key norm decreases monotonically. Once it falls below the migration threshold, the score-error bound holds for every later query with bounded norm. A record shrinks from 129 to 97 scalars in the 15M model.
+3. **Merge far-field records.** The [cache](qnm_rope/absorption.py) fits nonnegative coefficients with sum at most one over nearby content keys. Kernel residual and value-mixing tests determine which transfers to accept. [Baselines](qnm_rope/kv_baselines.py) use the same trained model.
+
+## Citation
+
+```bibtex
+@software{fu2026qnmrope,
+  author = {Fu, Thriey},
+  title  = {{QNM-RoPE}: Quasi-Normal Mode Rotary Positional Encoding},
+  year   = {2026},
+  url    = {https://github.com/ThriEy/QNM-RoPE}
+}
+```
+
+## License
+
+QNM-RoPE is distributed under the [MIT License](LICENSE).

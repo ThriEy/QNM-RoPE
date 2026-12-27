@@ -1,0 +1,71 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Packaging / build artifacts
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# Test & coverage caches
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# IDE / OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local datasets, models, credentials and tool caches
+/data/
+/datasets/
+/checkpoints/
+*.safetensors
+*.ckpt
+*.bin
+*.npy
+*.npz
+.env
+.env.*
+!.env.example
+.ipynb_checkpoints/
+.ruff_cache/
+
+# Experiment outputs & checkpoints
+runs/
+*.pt
+*.pth
+
+# Scratch briefs & local paper workspace (not pushed)
+docs/QNM_RoPE_Brief.md
+docs/paper/
+/paper/
+/manuscript/
+/drafts/
+/outputs/
+QNM-RoPE*.pdf
+QNM-RoPE*.zip
+*.tex
+*.bib
+*.sty
+*.bst
+
+# LaTeX build artifacts
+*.aux
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+*.log
+*.out
+*.synctex.gz
+*.toc
