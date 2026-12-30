@@ -10,7 +10,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from .absorption import QNMDualZoneCache
-from .kernels import qnm_attention
+from .kernels import HAS_TRITON, qnm_attention
 from .primitives import RMSNorm, RoPE, SwiGLU
 
 
@@ -62,6 +62,10 @@ class QNMTransformerConfig:
     eps_v: float = 0.50
     nnls_m: int = 8
     absorb_batch: int = 64
+    fused_rkhs: bool = False
+    compact_cache: bool = False
+    parallel_prefill: bool = False
+    fused_decode: bool = False
 
     def __post_init__(self) -> None:
         if self.n_heads * self.d_k != self.d_model:
@@ -296,6 +300,8 @@ class QNMAttention(nn.Module):
                 eps_v=self.cfg.eps_v if eps_v is None else eps_v,
                 nnls_m=self.cfg.nnls_m,
                 absorb_batch=self.cfg.absorb_batch,
+                fused_rkhs=self.cfg.fused_rkhs,
+                compact_cache=self.cfg.compact_cache,
                 max_capacity=max_capacity,
                 device=device,
                 dtype=dtype,
@@ -346,20 +352,35 @@ class QNMAttention(nn.Module):
         out_heads = torch.empty((1, self.n_heads, L, self.d_v), dtype=cache_dtype, device=x_norm.device)
         step_blk = max(16, min(64, self.cfg.absorb_batch))
 
+        prefix = 0
+        if (self.cfg.parallel_prefill and enable_absorption and HAS_TRITON
+                and x_norm.is_cuda and cache_dtype == torch.float32 and L >= 128 and offset == 0
+                and (self.d_sem, self.d_loc, self.d_v) == (32, 32, 64)
+                and step_blk == 64 and len(caches) == self.n_heads
+                and all(c.fused_rkhs and c.absorb_batch == 64 and c.nnls_m == 8
+                        and c.total_tokens == 0 and c.dtype == cache_dtype
+                        and (c.eps_loc, c.eps_k, c.eps_v, c.tau) ==
+                        (caches[0].eps_loc, caches[0].eps_k, caches[0].eps_v, self.tau)
+                        for c in caches)):
+            from .parallel_prefill import parallel_prefill
+            stop = L // 64 * 64
+            inputs = (q_sem_s, k_sem_s, q_loc_s, k_loc_s, v_s, G_s)
+            with torch.cuda.device(x_norm.device), torch.amp.autocast("cuda", enabled=False):
+                if parallel_prefill(*(x[:, :stop] for x in inputs), caches, out_heads[0, :, :stop]):
+                    prefix = stop
+
+        group_migration = L == 1 and enable_absorption and x_norm.is_cuda and self.cfg.fused_decode
         for h_idx in range(self.n_heads):
             cache = caches[h_idx]
             if L == 1:
                 out_heads[0, h_idx, 0] = cache.step(
-                    q_sem_s[h_idx, 0],
-                    k_sem_s[h_idx, 0],
-                    q_loc_s[h_idx, 0],
-                    k_loc_s[h_idx, 0],
-                    v_s[h_idx, 0],
-                    G_s[h_idx, 0],
-                    enable_absorption=enable_absorption,
+                    q_sem_s[h_idx, 0], k_sem_s[h_idx, 0], q_loc_s[h_idx, 0],
+                    k_loc_s[h_idx, 0], v_s[h_idx, 0], G_s[h_idx, 0],
+                    enable_absorption=enable_absorption, check_migrate=not group_migration,
+                    fused_decode=self.cfg.fused_decode,
                 )
             else:
-                for t0 in range(0, L, step_blk):
+                for t0 in range(prefix, L, step_blk):
                     t1 = min(t0 + step_blk, L)
                     out_heads[0, h_idx, t0:t1] = cache.step_chunk(
                         q_sem_s[h_idx, t0:t1],
@@ -371,6 +392,8 @@ class QNMAttention(nn.Module):
                         enable_absorption=enable_absorption,
                     )
 
+        if group_migration:
+            QNMDualZoneCache.migrate_decode_heads(caches, G_s[:, 0])
         out_flat = out_heads.to(x_norm.dtype).transpose(1, 2).contiguous().view(1, L, D)
         return self.o_proj(out_flat), caches, Gamma[:, :, -1]
 
@@ -449,6 +472,7 @@ class QNMTransformerLM(nn.Module):
             "avg_total_slots": total_slots / n_heads_total,
             "retention_ratio": total_slots / dense_slots,
             "avg_migrated": total_migrated / n_heads_total,
+            "cache_storage_bytes": float(sum(h.storage_bytes for c in layer_caches for h in c)),
             "avg_absorbed": total_absorbed / n_heads_total,
         }
 

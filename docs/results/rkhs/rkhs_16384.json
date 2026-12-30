@@ -1,0 +1,28 @@
+{
+  "gpu": "NVIDIA GeForce RTX 5070 Ti Laptop GPU",
+  "torch": "2.11.0+cu128",
+  "triton": "3.9.0",
+  "length": 16384,
+  "thresholds": {
+    "eps_loc": 0.05,
+    "eps_k": 0.35,
+    "eps_v": 2.0
+  },
+  "checkpoint_sha256": "0945de73170af308117b33b5c8e4cce136b0714b08292e2c95cb72447651dc46",
+  "input_sha256": "71750838a33076b396f7e8a39d0d6416f8d4a8edf6193c418dbf6fccdfd4419f",
+  "trials": [
+    {
+      "mode": "fused",
+      "trial": 0,
+      "seconds": 14.952551799993671,
+      "slots": 324497,
+      "near": 11120,
+      "absorbed": 199791,
+      "allocated_bytes": 135578624,
+      "dense_live_bytes": 270532608
+    }
+  ],
+  "median_seconds": {
+    "fused": 14.952551799993671
+  }
+}

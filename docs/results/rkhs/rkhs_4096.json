@@ -1,0 +1,152 @@
+{
+  "gpu": "NVIDIA GeForce RTX 5070 Ti Laptop GPU",
+  "torch": "2.11.0+cu128",
+  "triton": "3.9.0",
+  "length": 4096,
+  "thresholds": {
+    "eps_loc": 0.05,
+    "eps_k": 0.35,
+    "eps_v": 2.0
+  },
+  "checkpoint_sha256": "0945de73170af308117b33b5c8e4cce136b0714b08292e2c95cb72447651dc46",
+  "input_sha256": "c3e7f5ea1562f3408b34e822eb1009e49eadf00c9d23eefb36e2049c23a12470",
+  "trials": [
+    {
+      "mode": "reference",
+      "trial": 0,
+      "seconds": 20.629167399994913,
+      "slots": 94285,
+      "near": 11107,
+      "absorbed": 36787,
+      "allocated_bytes": 42905600,
+      "dense_live_bytes": 67633152
+    },
+    {
+      "mode": "fused",
+      "trial": 0,
+      "seconds": 2.9936493999994127,
+      "slots": 94285,
+      "near": 11107,
+      "absorbed": 36787,
+      "allocated_bytes": 42905600,
+      "dense_live_bytes": 67633152
+    },
+    {
+      "mode": "dense",
+      "trial": 0,
+      "seconds": 0.8293909999993048,
+      "slots": 131072,
+      "near": 131072,
+      "absorbed": 0,
+      "allocated_bytes": 120340480,
+      "dense_live_bytes": 67633152
+    },
+    {
+      "mode": "fused",
+      "trial": 1,
+      "seconds": 2.9058322999990196,
+      "slots": 94285,
+      "near": 11107,
+      "absorbed": 36787,
+      "allocated_bytes": 42905600,
+      "dense_live_bytes": 67633152
+    },
+    {
+      "mode": "dense",
+      "trial": 1,
+      "seconds": 0.7949975000010454,
+      "slots": 131072,
+      "near": 131072,
+      "absorbed": 0,
+      "allocated_bytes": 120340480,
+      "dense_live_bytes": 67633152
+    },
+    {
+      "mode": "reference",
+      "trial": 1,
+      "seconds": 21.605724799999734,
+      "slots": 94285,
+      "near": 11107,
+      "absorbed": 36787,
+      "allocated_bytes": 42905600,
+      "dense_live_bytes": 67633152
+    },
+    {
+      "mode": "dense",
+      "trial": 2,
+      "seconds": 1.029860100003134,
+      "slots": 131072,
+      "near": 131072,
+      "absorbed": 0,
+      "allocated_bytes": 120340480,
+      "dense_live_bytes": 67633152
+    },
+    {
+      "mode": "reference",
+      "trial": 2,
+      "seconds": 23.97687820000283,
+      "slots": 94284,
+      "near": 11107,
+      "absorbed": 36788,
+      "allocated_bytes": 42905600,
+      "dense_live_bytes": 67633152
+    },
+    {
+      "mode": "fused",
+      "trial": 2,
+      "seconds": 3.4309070000017527,
+      "slots": 94285,
+      "near": 11107,
+      "absorbed": 36787,
+      "allocated_bytes": 42905600,
+      "dense_live_bytes": 67633152
+    }
+  ],
+  "comparison": [
+    {
+      "max_hidden": 8.392333984375e-05,
+      "max_tail_logit": 2.2411346435546875e-05,
+      "mean_tail_logit": 1.4215240753401304e-06,
+      "top1_mismatch": 0
+    },
+    {
+      "max_hidden": 4.00543212890625e-05,
+      "max_tail_logit": 1.049041748046875e-05,
+      "mean_tail_logit": 1.0607309377519414e-06,
+      "top1_mismatch": 0
+    },
+    {
+      "max_hidden": 0.0010662078857421875,
+      "max_tail_logit": 0.00019359588623046875,
+      "mean_tail_logit": 8.41684959596023e-06,
+      "top1_mismatch": 0
+    }
+  ],
+  "solver": {
+    "batches": 1304,
+    "sample_batches": 69,
+    "candidates": 5585,
+    "max_abs_coeff": 2.3288652300834656e-05,
+    "max_abs_squared_residual": 2.7120113372802734e-06,
+    "different_gates": 0,
+    "ref_ms_per_batch": [
+      14.643476811571695,
+      15.034671014502132,
+      14.714782608675508,
+      14.6468768115206,
+      15.199636231810091
+    ],
+    "fused_ms_per_batch": [
+      0.04889130429111664,
+      0.04441594206002555,
+      0.04260144930373391,
+      0.040486956477516156,
+      0.04657101458903618
+    ]
+  },
+  "median_seconds": {
+    "reference": 21.605724799999734,
+    "fused": 2.9936493999994127,
+    "dense": 0.8293909999993048
+  }
+}

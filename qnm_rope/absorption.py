@@ -25,6 +25,8 @@ from typing import Optional, Tuple, Union
 import torch
 import torch.nn.functional as F
 
+from .kernels import HAS_TRITON
+
 
 def project_subsimplex(c: torch.Tensor) -> torch.Tensor:
     """Exact Euclidean projection onto the sub-simplex {c >= 0, sum(c) <= 1} along the last dim."""
@@ -50,6 +52,8 @@ def solve_subsimplex_rkhs_nnls(
     k_neighbors: torch.Tensor,
     tau: float,
     iters: int = 30,
+    *,
+    fused: bool = False,
 ) -> Tuple[torch.Tensor, torch.Tensor]:
     """Solve min_{c >= 0, sum(c) <= 1} ||phi(k_j) - sum_i c_i phi(k_i)||_H^2 / K(k_j, k_j)
     for the exponential RKHS kernel K(a, b) = exp(a^T b / tau).
@@ -59,12 +63,21 @@ def solve_subsimplex_rkhs_nnls(
         k_neighbors: (M, m, d_sem) top-m neighbor semantic keys in H_sem
         tau: attention temperature sqrt(d_k)
         iters: Nesterov projected gradient iterations
+        fused: use the inference-only CUDA kernel on FP32 rows with 8 neighbors of width 32
 
     Returns:
         c: (M, m) optimal sub-simplex absorption weights (c >= 0, sum(c) <= 1)
         rel_err: (M,) relative RKHS reconstruction error sqrt(res^2 / K(k_j, k_j))
     """
-    M, m, _ = k_neighbors.shape
+    M, m, width = k_neighbors.shape
+    if (fused and HAS_TRITON and M > 0 and (m, width) == (8, 32)
+            and k_target.shape == (M, width) and k_target.is_cuda
+            and k_neighbors.device == k_target.device
+            and k_neighbors.dtype == k_target.dtype == torch.float32
+            and not (torch.is_grad_enabled() and (k_target.requires_grad or k_neighbors.requires_grad))):
+        from .rkhs_triton import fit8
+        return fit8(k_target, k_neighbors, tau, iters)
+
     gram_dot = torch.bmm(k_neighbors, k_neighbors.transpose(1, 2)) / tau  # (M, m, m)
     cross_dot = torch.bmm(k_neighbors, k_target.unsqueeze(-1)).squeeze(-1) / tau  # (M, m)
     self_dot = (k_target * k_target).sum(dim=-1) / tau  # (M,)
@@ -118,6 +131,8 @@ class QNMDualZoneCache:
         max_capacity: int = 4096,
         device: Union[torch.device, str] = "cpu",
         dtype: torch.dtype = torch.float32,
+        fused_rkhs: bool = False,
+        compact_cache: bool = False,
     ) -> None:
         self.d_sem = d_sem
         self.d_loc = d_loc
@@ -130,7 +145,9 @@ class QNMDualZoneCache:
         self.absorb_batch = int(absorb_batch)
         self.device = torch.device(device)
         self.dtype = dtype
-        cap = max(int(max_capacity), 256)
+        self.fused_rkhs = fused_rkhs
+        self.compact_cache = compact_cache
+        cap = 128 if compact_cache else max(int(max_capacity), 256)
 
         # Pre-allocated Near-field zone H_loc: (k_sem, k_loc, Gamma, v) with implicit mu = 1
         self._loc_k_sem = torch.empty((cap, d_sem), dtype=dtype, device=self.device)
@@ -183,16 +200,30 @@ class QNMDualZoneCache:
             e += 0.5 * float((mu_sem * (v_sem * v_sem).sum(dim=-1)).sum().item())
         return e
 
-    def _ensure_cap(self, needed: int) -> None:
-        cur_cap = self._loc_k_sem.shape[0]
-        if needed <= cur_cap:
+    _near = ("_loc_k_sem", "_loc_k_loc", "_loc_G", "_loc_v")
+    _far = ("_sem_k_sem", "_sem_v", "_sem_mu")
+
+    @property
+    def storage_bytes(self) -> int:
+        """Bytes of resident cache tensors including unused capacity, excluding temporary workspaces."""
+        return sum(getattr(self, name).untyped_storage().nbytes() for name in self._near + self._far)
+
+    def _ensure_cap(self, needed: int, *, near: bool = False) -> None:
+        attrs = self._near if near else self._far
+        cap = getattr(self, attrs[0]).size(0)
+        if needed <= cap:
             return
-        new_cap = max(needed, cur_cap * 2)
-        for attr in ("_loc_k_sem", "_loc_k_loc", "_loc_G", "_loc_v", "_sem_k_sem", "_sem_v", "_sem_mu"):
-            old = getattr(self, attr)
-            new = torch.empty((new_cap,) + old.shape[1:], dtype=old.dtype, device=old.device)
-            new[:cur_cap].copy_(old)
-            setattr(self, attr, new)
+        if self.compact_cache:
+            # Independent geometric growth with 128-slot alignment. Only copy live rows.
+            new_cap = ((max(needed, cap + cap // 8) + 127) // 128) * 128
+        else:
+            new_cap = max(needed, 2 * cap)
+        live = self._n_loc if near else self._n_sem
+        for name in attrs:
+            old = getattr(self, name)
+            new = old.new_empty((new_cap, *old.shape[1:]))
+            new[:live].copy_(old[:live])
+            setattr(self, name, new)
 
     @torch.no_grad()
     def step(
@@ -205,18 +236,30 @@ class QNMDualZoneCache:
         G_t: Union[float, torch.Tensor],
         enable_absorption: bool = True,
         check_migrate: bool = True,
+        fused_decode: bool = False,
     ) -> torch.Tensor:
         """Process 1 token into pre-allocated dual-zone buffers. Returns attention output (d_v,)."""
         self.total_tokens += 1
         nl = self._n_loc
-        self._ensure_cap(max(nl + 1, self._n_sem + nl + 1))
+        self._ensure_cap(nl + 1, near=True)
 
-        g_val = float(G_t.item()) if isinstance(G_t, torch.Tensor) else float(G_t)
+        g_val = G_t.reshape(()).to(self._loc_G) if isinstance(G_t, torch.Tensor) else float(G_t)
         q_sem = q_sem.to(dtype=self.dtype, device=self.device)
         k_sem = k_sem.to(dtype=self.dtype, device=self.device)
         q_loc = q_loc.to(dtype=self.dtype, device=self.device)
         k_loc = k_loc.to(dtype=self.dtype, device=self.device)
         v = v.to(dtype=self.dtype, device=self.device)
+
+        if (fused_decode and HAS_TRITON and q_sem.is_cuda and self.dtype == torch.float32
+                and (self.d_sem, self.d_loc, self.d_v) == (32, 32, 64)
+                and self.total_slots < 65536 and isinstance(g_val, torch.Tensor)
+                and all(t.is_contiguous() for t in (q_sem, k_sem, q_loc, k_loc, v))):
+            from .rkhs_triton import decode_head
+            out = decode_head(self, q_sem, k_sem, q_loc, k_loc, v, g_val)
+            self._n_loc += 1
+            if enable_absorption and check_migrate:
+                self._migrate_and_maybe_absorb(g_val)
+            return out
 
         self._loc_k_sem[nl] = k_sem
         self._loc_k_loc[nl] = k_loc
@@ -267,7 +310,7 @@ class QNMDualZoneCache:
         self.total_tokens += Bc
         nl0 = self._n_loc
         nl1 = nl0 + Bc
-        self._ensure_cap(max(nl1, self._n_sem + nl1))
+        self._ensure_cap(nl1, near=True)
 
         q_sem_c = q_sem_c.to(dtype=self.dtype, device=self.device)
         k_sem_c = k_sem_c.to(dtype=self.dtype, device=self.device)
@@ -323,36 +366,57 @@ class QNMDualZoneCache:
         self.pending_migrated = 0
         return self.total_absorbed - before
 
+    def _migration_mask(self, G_t: Union[float, torch.Tensor]) -> torch.Tensor:
+        loc_G = self._loc_G[:self._n_loc]
+        loc_kl = self._loc_k_loc[:self._n_loc]
+        eta = torch.exp(-(G_t - loc_G).clamp(min=0.0)) * torch.linalg.norm(loc_kl, dim=-1)
+        return eta <= self.eps_loc
+
     @torch.no_grad()
-    def _migrate_and_maybe_absorb(self, G_t: float) -> None:
-        nl = self._n_loc
-        if nl > 1:
-            loc_G = self._loc_G[:nl]
-            loc_kl = self._loc_k_loc[:nl]
-            eta_loc = torch.exp(-(G_t - loc_G).clamp(min=0.0)) * torch.linalg.norm(loc_kl, dim=-1)
-            mig_mask = eta_loc <= self.eps_loc
-            n_mig = int(mig_mask.sum().item())
-            if n_mig > 0:
-                keep = ~mig_mask
-                ns = self._n_sem
-                self._ensure_cap(ns + n_mig)
+    def _migrate_and_maybe_absorb(self, G_t: Union[float, torch.Tensor]) -> None:
+        if self._n_loc > 1:
+            mask = self._migration_mask(G_t)
+            move = torch.nonzero(mask, as_tuple=True)[0]
+            if move.numel():
+                keep = torch.nonzero(~mask, as_tuple=True)[0]
+                self._move_rows(move, keep)
+        self._maybe_absorb()
 
-                self._sem_k_sem[ns : ns + n_mig] = self._loc_k_sem[:nl][mig_mask]
-                self._sem_v[ns : ns + n_mig] = self._loc_v[:nl][mig_mask]
-                self._sem_mu[ns : ns + n_mig] = 1.0
-                self._n_sem = ns + n_mig
+    @staticmethod
+    @torch.no_grad()
+    def migrate_decode_heads(caches, gamma: torch.Tensor) -> None:
+        """One host read for the layer. Keep per-token migration and stable row order."""
+        masks = [(cache, cache._migration_mask(gamma[i]))
+                 for i, cache in enumerate(caches) if cache.n_loc > 1]
+        if masks:
+            counts = torch.stack([mask.sum() for _, mask in masks]).tolist()
+            for (cache, mask), count in zip(masks, counts):
+                if count:
+                    perm = torch.argsort(mask.to(torch.uint8), descending=True, stable=True)
+                    cache._move_rows(perm[:count], perm[count:])
+        for cache in caches:
+            cache._maybe_absorb()
 
-                n_keep = nl - n_mig
-                if n_keep > 0:
-                    self._loc_k_sem[:n_keep] = self._loc_k_sem[:nl][keep]
-                    self._loc_k_loc[:n_keep] = self._loc_k_loc[:nl][keep]
-                    self._loc_G[:n_keep] = self._loc_G[:nl][keep]
-                    self._loc_v[:n_keep] = self._loc_v[:nl][keep]
-                self._n_loc = n_keep
+    def _move_rows(self, move: torch.Tensor, keep: torch.Tensor) -> None:
+        nl, n_mig = self._n_loc, move.numel()
+        ns = self._n_sem
+        self._ensure_cap(ns + n_mig)
+        self._sem_k_sem[ns : ns + n_mig] = self._loc_k_sem.index_select(0, move)
+        self._sem_v[ns : ns + n_mig] = self._loc_v.index_select(0, move)
+        self._sem_mu[ns : ns + n_mig] = 1.0
+        self._n_sem = ns + n_mig
 
-                self.pending_migrated += n_mig
-                self.total_migrated += n_mig
+        n_keep = nl - n_mig
+        if n_keep > 0:
+            for attr in self._near:
+                buf = getattr(self, attr)
+                buf[:n_keep] = buf.index_select(0, keep)
+        self._n_loc = n_keep
 
+        self.pending_migrated += n_mig
+        self.total_migrated += n_mig
+
+    def _maybe_absorb(self) -> None:
         if self.pending_migrated >= self.absorb_batch and self._n_sem > self.nnls_m + 1:
             self._absorb_batch(self.pending_migrated)
             self.pending_migrated = 0
@@ -375,6 +439,20 @@ class QNMDualZoneCache:
         sim = cand_k @ base_k.T
         _, nbr_idx = torch.topk(sim, k=m, dim=-1)
         nbr_k = base_k[nbr_idx]
+
+        if (self.fused_rkhs and HAS_TRITON and self.device.type == "cuda"
+                and self.dtype == torch.float32 and (m, self.d_sem, self.d_v) == (8, 32, 64)):
+            from .rkhs_triton import fit8, merge8
+            c, err = fit8(cand_k, nbr_k, self.tau, 25)
+            keep = merge8(nbr_idx, c, err, self._sem_v, self._sem_mu, base_end, self.eps_k, self.eps_v)
+            n_rem = keep.numel()
+            if 0 < n_rem < n_cand:
+                for attr in self._far:
+                    buf = getattr(self, attr)
+                    buf[base_end:base_end + n_rem] = buf[base_end:N].index_select(0, keep)
+            self.total_absorbed += n_cand - n_rem
+            self._n_sem = base_end + n_rem
+            return
 
         c_all, rel_err_all = solve_subsimplex_rkhs_nnls(cand_k, nbr_k, tau=self.tau, iters=25)
 
