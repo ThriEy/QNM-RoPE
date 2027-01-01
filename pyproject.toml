@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "qnm-rope"
 version = "0.1.0"
-description = "Damped rotary attention, two-zone KV compression and evaluation tools for PyTorch"
+description = "Damped rotary attention, shared KV compression and evaluation tools for PyTorch"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

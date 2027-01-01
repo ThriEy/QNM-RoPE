@@ -3,7 +3,7 @@
 Standalone implementation and experimental benchmark harness featuring:
   - Orthogonal Semantic/Local subspace decomposition with Abelian flat damped transport
   - FlashQNM: zero-O(L^2)-HBM BF16/TF32 Triton forward & atomic-free backward kernels
-  - Inference-time Dual-Zone KV Cache with Sub-Simplex RKHS Absorption
+  - Shared KV inference with independently retiring rotary keys and RKHS absorption
   - Ten positional configurations, including static and dynamic options for QNM-RoPE
   - KV compression baselines (Full, SlidingWindow, StreamingLLM, H2O, cosine merging)
   - Synthetic retrieval & division-of-labor benchmarks (Passkey, MQAR, VariableTracking, SelectiveCopy)
@@ -55,6 +55,7 @@ from .model import (
     RoPETransformerLM,
 )
 from .primitives import RMSNorm, RoPE, SwiGLU
+from .shared_cache import SharedCacheConfig
 from .tasks import (
     IGNORE_INDEX,
     MQARDataset,
@@ -75,6 +76,7 @@ __all__ = [
     "qnm_attention",
     "project_subsimplex",
     "solve_subsimplex_rkhs_nnls",
+    "SharedCacheConfig",
     "QNMDualZoneCache",
     "QNMTransformerConfig",
     "QNMAttention",

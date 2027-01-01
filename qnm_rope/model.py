@@ -12,6 +12,7 @@ import torch.nn.functional as F
 from .absorption import QNMDualZoneCache
 from .kernels import HAS_TRITON, qnm_attention
 from .primitives import RMSNorm, RoPE, SwiGLU
+from .shared_cache import SharedCacheConfig
 
 
 @dataclass
@@ -415,6 +416,19 @@ class QNMTransformerBlock(nn.Module):
         return x
 
 
+def _sample_token(next_logits, temperature, top_k):
+    if temperature <= 0.0:
+        next_tok = torch.argmax(next_logits, dim=-1, keepdim=True)
+    else:
+        scaled = next_logits / temperature
+        if top_k is not None and top_k > 0:
+            v_top, _ = torch.topk(scaled, k=min(top_k, scaled.shape[-1]))
+            scaled = scaled.masked_fill(scaled < v_top[:, -1:], float("-inf"))
+        probs = F.softmax(scaled, dim=-1)
+        next_tok = torch.multinomial(probs, num_samples=1)
+    return next_tok
+
+
 class QNMTransformerLM(nn.Module):
     """Causal Autoregressive Transformer Language Model equipped with QNM-RoPE."""
 
@@ -513,8 +527,23 @@ class QNMTransformerLM(nn.Module):
         eps_loc: Optional[float] = None,
         eps_k: Optional[float] = None,
         eps_v: Optional[float] = None,
+        *,
+        shared_cache: Optional[SharedCacheConfig] = None,
     ) -> Tuple[torch.Tensor, Dict[str, float]]:
-        """Autoregressive decoding (B=1) using incremental QNMDualZoneCache."""
+        """Decode one prompt. Pass SharedCacheConfig for CUDA shared content inference."""
+        if shared_cache is not None:
+            if not enable_absorption or any(v is not None for v in (eps_loc, eps_k, eps_v)):
+                raise ValueError("Set compression thresholds on SharedCacheConfig only")
+            from .shared_cache import cache_stats, decode_step, prefill
+
+            caches, clocks, logits = prefill(self, input_ids, max_new_tokens, shared_cache)
+            generated = [input_ids]
+            for offset in range(max_new_tokens):
+                token = _sample_token(logits[None], temperature, top_k)
+                generated.append(token)
+                logits = decode_step(self, caches, clocks, token, input_ids.shape[1] + offset)
+            return torch.cat(generated, dim=1), cache_stats(caches)
+
         if input_ids.shape[0] != 1:
             raise ValueError(f"generate() expects batch size B=1, got B={input_ids.shape[0]}")
         prompt_len = input_ids.shape[1]
@@ -549,16 +578,7 @@ class QNMTransformerLM(nn.Module):
         pos = prompt_len
 
         for _ in range(max_new_tokens):
-            if temperature <= 0.0:
-                next_tok = torch.argmax(next_logits, dim=-1, keepdim=True)
-            else:
-                scaled = next_logits / temperature
-                if top_k is not None and top_k > 0:
-                    v_top, _ = torch.topk(scaled, k=min(top_k, scaled.shape[-1]))
-                    scaled = scaled.masked_fill(scaled < v_top[:, -1:], float("-inf"))
-                probs = F.softmax(scaled, dim=-1)
-                next_tok = torch.multinomial(probs, num_samples=1)
-
+            next_tok = _sample_token(next_logits, temperature, top_k)
             generated.append(next_tok)
             x_step = self.embed(next_tok)
             for idx, block in enumerate(self.blocks):
